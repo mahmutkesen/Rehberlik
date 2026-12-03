@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createInitialSeed } from "@/data/initialSeed";
 import { readDb, recalculateStudent, writeDb } from "@/lib/serverStore";
 
-export const dynamic = "force-dynamic";
-
-export async function GET() {
+export async function GET(req: NextRequest) {
+  void req.headers.get("cookie");
   const db = await readDb();
   return NextResponse.json(db, {
     headers: { "Cache-Control": "no-store, max-age=0" },

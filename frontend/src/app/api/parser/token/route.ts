@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/serverStore";
 
-export const DAILY_PDF_LIMIT = 5;
-export const WEEKLY_PDF_LIMIT = 20;
+const DAILY_PDF_LIMIT = 5;
+const WEEKLY_PDF_LIMIT = 20;
 
 function getBackendUrl(): string {
   return (

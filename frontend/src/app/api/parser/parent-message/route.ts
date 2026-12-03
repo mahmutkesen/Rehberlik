@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 
-export const maxDuration = 60;
-
 function getBackendUrl(): string {
   return (
     process.env.PARSER_API_URL ||
