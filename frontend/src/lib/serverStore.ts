@@ -103,6 +103,11 @@ export async function readDb(): Promise<DatabaseState> {
       }
     }
   }
+  if (state.curriculum && typeof state.curriculum === "object") {
+    const curr = state.curriculum as Record<string, unknown>;
+    delete curr.YKS_TYT;
+    delete curr.YKS_AYT;
+  }
   return state as unknown as DatabaseState;
 }
 

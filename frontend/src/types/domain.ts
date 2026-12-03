@@ -2,9 +2,7 @@ export type CurriculumType =
   | "ORTAOKUL_5"
   | "ORTAOKUL_6"
   | "LGS_7"
-  | "LGS_8"
-  | "YKS_TYT"
-  | "YKS_AYT";
+  | "LGS_8";
 
 export interface TopicDefinition {
   topicId: string;

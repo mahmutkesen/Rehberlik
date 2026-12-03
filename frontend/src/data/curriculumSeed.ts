@@ -343,49 +343,4 @@ export const CURRICULUM_SEED: Record<CurriculumType, CurriculumDoc> = {
       },
     ],
   },
-
-  YKS_TYT: {
-    curriculumType: "YKS_TYT",
-    label: "YKS - TYT (Genişletilebilir Şablon)",
-    gradeLevel: 12,
-    wrongPenaltyDivisor: 4,
-    subjects: [
-      {
-        subjectId: "tyt_turkce",
-        name: "Türkçe",
-        questionCount: 40,
-        topics: [
-          { topicId: "tyt_t1", standardName: "Paragraf ve Anlam Bilgisi", order: 1 },
-          { topicId: "tyt_t2", standardName: "Dil Bilgisi", order: 2 },
-        ],
-      },
-      {
-        subjectId: "tyt_mat",
-        name: "Matematik",
-        questionCount: 40,
-        topics: [
-          { topicId: "tyt_m1", standardName: "Temel Kavramlar ve Problemler", order: 1 },
-          { topicId: "tyt_m2", standardName: "Geometri", order: 2 },
-        ],
-      },
-    ],
-  },
-
-  YKS_AYT: {
-    curriculumType: "YKS_AYT",
-    label: "YKS - AYT (Genişletilebilir Şablon)",
-    gradeLevel: 12,
-    wrongPenaltyDivisor: 4,
-    subjects: [
-      {
-        subjectId: "ayt_mat",
-        name: "Matematik",
-        questionCount: 40,
-        topics: [
-          { topicId: "ayt_m1", standardName: "Fonksiyonlar, Polinomlar, Logaritma", order: 1 },
-          { topicId: "ayt_m2", standardName: "Limit, Türev, İntegral", order: 2 },
-        ],
-      },
-    ],
-  },
 };
