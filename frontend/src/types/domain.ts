@@ -188,6 +188,7 @@ export interface DatabaseState {
   examResults: ExamResultDoc[];
   weeklyTasks: WeeklyTaskDoc[];
   counselingLogs: CounselingLogDoc[];
+  pdfUploadTimestamps?: string[];
 }
 
 // PDF Preview & Mapping Types

@@ -20,6 +20,7 @@ const STATE_KEYS: (keyof DatabaseState)[] = [
   "books",
   "topicAliases",
   "settings",
+  "pdfUploadTimestamps",
 ];
 
 let cachedFirestore: Firestore | null = null;

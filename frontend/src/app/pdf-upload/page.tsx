@@ -76,6 +76,31 @@ export default function PdfUploadPage() {
 
   const currentCurriculum = db?.curriculum[curriculumType];
 
+  const quotaInfo = useMemo(() => {
+    const dailyLimit = 5;
+    const weeklyLimit = 20;
+    const now = new Date();
+    const weekAgoMs = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    const fmt = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Istanbul",
+    });
+    const todayKey = fmt.format(now);
+    const recent = (db?.pdfUploadTimestamps || []).filter((ts) => {
+      const t = Date.parse(ts);
+      return Number.isFinite(t) && t >= weekAgoMs;
+    });
+    const dailyUsed = recent.filter(
+      (ts) => fmt.format(new Date(ts)) === todayKey
+    ).length;
+    const weeklyUsed = recent.length;
+    return {
+      dailyLimit,
+      weeklyLimit,
+      dailyRemaining: Math.max(0, dailyLimit - dailyUsed),
+      weeklyRemaining: Math.max(0, weeklyLimit - weeklyUsed),
+    };
+  }, [db?.pdfUploadTimestamps]);
+
   const allStandardTopics = useMemo(() => {
     if (!currentCurriculum) return [];
     const list: {
@@ -159,16 +184,26 @@ export default function PdfUploadPage() {
     setParseError(null);
     setCommitSuccess(null);
 
+    let usedTimestamp: string | undefined;
     try {
-      // 1. Kısa ömürlü imzalı yükleme tokenı al (Vercel 60 sn / 4.5 MB sınırına takılmadan doğrudan güvenli yükleme)
-      const tokRes = await fetch("/api/parser/token", { cache: "no-store" });
+      // 1. Kota kontrolü ve kısa ömürlü imzalı yükleme tokenı al
+      const tokRes = await fetch("/api/parser/token", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const tokJson = await tokRes.json().catch(() => ({}));
       if (!tokRes.ok) {
-        throw new Error("Oturum doğrulanamadı. Lütfen sayfayı yenileyip tekrar giriş yapın.");
+        throw new Error(
+          tokJson.error ||
+            "Yükleme yetkisi alınamadı. Lütfen sayfayı yenileyip tekrar deneyin."
+        );
       }
-      const { parserUrl, token } = (await tokRes.json()) as {
+      const { parserUrl, token } = tokJson as {
         parserUrl: string;
         token: string;
+        usedTimestamp?: string;
       };
+      usedTimestamp = tokJson.usedTimestamp;
 
       // 2. Render uyku modundaysa önce uyandır (zaman aşımına uğramaması için)
       try {
@@ -200,6 +235,14 @@ export default function PdfUploadPage() {
       });
 
       if (!res.ok) {
+        if (usedTimestamp) {
+          await fetch("/api/parser/token", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ usedTimestamp }),
+          }).catch(() => {});
+          usedTimestamp = undefined;
+        }
         let detail = "";
         try {
           const errJson = await res.json();
@@ -211,6 +254,8 @@ export default function PdfUploadPage() {
       }
 
       const data = await res.json();
+      usedTimestamp = undefined; // Başarılı okumada kotayı koru ve sayacı güncelle
+      await refresh();
       setExtractionMethod(data.extractionMethod);
       setRawTextPreview(data.rawTextPreview || "");
 
@@ -281,6 +326,13 @@ export default function PdfUploadPage() {
         );
       }
     } catch (err) {
+      if (usedTimestamp) {
+        await fetch("/api/parser/token", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ usedTimestamp }),
+        }).catch(() => {});
+      }
       setParseError(
         err instanceof Error
           ? err.message
@@ -558,6 +610,37 @@ export default function PdfUploadPage() {
         </div>
       )}
 
+      {/* Daily & Weekly Upload Quota Counter */}
+      <div className="bg-white px-5 py-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-slate-600 font-medium">
+          PDF Yükleme Hakkı Sayacı
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span
+            className={`px-3 py-1 rounded-full font-semibold border ${
+              quotaInfo.dailyRemaining > 0
+                ? "bg-teal-50 text-teal-800 border-teal-200"
+                : "bg-rose-50 text-rose-700 border-rose-200"
+            }`}
+          >
+            Günlük {quotaInfo.dailyLimit} hakkınızdan{" "}
+            <strong>{quotaInfo.dailyRemaining}</strong> kaldı ({quotaInfo.dailyRemaining}/
+            {quotaInfo.dailyLimit})
+          </span>
+          <span
+            className={`px-3 py-1 rounded-full font-semibold border ${
+              quotaInfo.weeklyRemaining > 0
+                ? "bg-indigo-50 text-indigo-800 border-indigo-200"
+                : "bg-rose-50 text-rose-700 border-rose-200"
+            }`}
+          >
+            Haftalık {quotaInfo.weeklyLimit} hakkınızdan{" "}
+            <strong>{quotaInfo.weeklyRemaining}</strong> kaldı ({quotaInfo.weeklyRemaining}/
+            {quotaInfo.weeklyLimit})
+          </span>
+        </div>
+      </div>
+
       {/* Upload Form */}
       <form
         onSubmit={handleUploadAndParse}
@@ -629,7 +712,12 @@ export default function PdfUploadPage() {
 
           <button
             type="submit"
-            disabled={!file || parsing}
+            disabled={
+              !file ||
+              parsing ||
+              quotaInfo.dailyRemaining === 0 ||
+              quotaInfo.weeklyRemaining === 0
+            }
             className="px-5 py-3 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <FileUp className="w-4 h-4" />
