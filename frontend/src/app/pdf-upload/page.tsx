@@ -29,7 +29,9 @@ export default function PdfUploadPage() {
   const [curriculumType, setCurriculumType] =
     useState<CurriculumType>("LGS_8");
   const [examTitle, setExamTitle] = useState("Yeni Kurumsal Deneme-1");
-  const [examDate, setExamDate] = useState("2026-12-02");
+  const [examDate, setExamDate] = useState(() =>
+    new Date().toLocaleDateString("sv-SE")
+  );
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
