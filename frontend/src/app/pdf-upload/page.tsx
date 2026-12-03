@@ -886,7 +886,7 @@ export default function PdfUploadPage() {
         </div>
       )}
       {/* Uploaded Exams List */}
-      {db && db.exams.length > 0 && (
+      {db && (
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <div>
@@ -898,7 +898,12 @@ export default function PdfUploadPage() {
               </p>
             </div>
           </div>
-          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+          {db.exams.length === 0 ? (
+            <div className="text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg px-4 py-3">
+              Henüz yüklenmiş deneme yok. PDF analiz edip kaydettiğinizde denemeler burada listelenir ve buradan silebilirsiniz.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
             {[...db.exams]
               .sort((a, b) => b.examDate.localeCompare(a.examDate))
               .map((ex) => (
@@ -942,7 +947,8 @@ export default function PdfUploadPage() {
                   </button>
                 </div>
               ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>
