@@ -8,9 +8,16 @@ import os
 import re
 from typing import Any, Optional
 
-import fitz
 import httpx
 import pdfplumber
+
+try:  # PyMuPDF: düşük RAM'li metin okuma ve sayfa görseli üretimi
+    import pymupdf as fitz  # type: ignore
+except Exception:  # noqa: BLE001
+    try:
+        import fitz  # type: ignore
+    except Exception:  # noqa: BLE001
+        fitz = None  # type: ignore
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -169,9 +176,15 @@ def verify_student_math(row: ParsedStudentRow, divisor: int) -> ParsedStudentRow
 def extract_pages_text(pdf_bytes: bytes) -> tuple[list[str], str]:
     """Her sayfanın metnini düşük RAM (PyMuPDF) ile çıkarır; metin yoksa 'scanned' döner."""
     pages_text: list[str] = []
-    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-        for page in doc:
-            pages_text.append(page.get_text("text") or "")
+    if fitz is not None:
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            for page in doc:
+                pages_text.append(page.get_text("text") or "")
+    else:
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            for page in pdf.pages:
+                pages_text.append(page.extract_text() or "")
+                page.flush_cache()
     gc.collect()
 
     if sum(len(t.strip()) for t in pages_text) >= 60:
@@ -562,6 +575,8 @@ def gemini_prompt(curriculum_type: str, divisor: int) -> str:
 
 def render_pages_png_b64(pdf_bytes: bytes, indices: list[int]) -> list[str]:
     out: list[str] = []
+    if fitz is None:
+        raise RuntimeError("Sayfa görseli üretmek için PyMuPDF yüklü değil.")
     with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
         mat = fitz.Matrix(1.4, 1.4)
         for i in indices:
