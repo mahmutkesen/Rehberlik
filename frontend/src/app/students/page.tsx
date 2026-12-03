@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, GitMerge, Plus, Search, Trash2, UserPlus } from "lucide-react";
 import { useAppData } from "@/context/AppDataContext";
@@ -20,6 +20,8 @@ export default function StudentsPage() {
   const [newSectionLetter, setNewSectionLetter] = useState("B");
   const [creatingSection, setCreatingSection] = useState(false);
   const [dismissedPairs, setDismissedPairs] = useState<Record<string, boolean>>({});
+  const [autoMergedNotice, setAutoMergedNotice] = useState<string | null>(null);
+  const autoMergingRef = useRef(false);
 
   const examCountByStudent = useMemo(() => {
     const counts = new Map<string, number>();
@@ -32,14 +34,15 @@ export default function StudentsPage() {
     return counts;
   }, [db]);
 
-  const duplicatePairs = useMemo(() => {
-    if (!db) return [];
+  const { duplicatePairs, hasAutoMergeable } = useMemo(() => {
+    if (!db) return { duplicatePairs: [], hasAutoMergeable: false };
     const noCounts = new Map<string, number>();
     for (const s of db.students) {
       const n = normalizeStudentNo(s.studentNo);
       if (n) noCounts.set(n, (noCounts.get(n) || 0) + 1);
     }
 
+    let autoMergeNeeded = false;
     const pairs: {
       key: string;
       a: (typeof db.students)[0];
@@ -53,33 +56,62 @@ export default function StudentsPage() {
         const a = db.students[i];
         const b = db.students[j];
         const key = `${a.id}_${b.id}`;
-        if (dismissedPairs[key]) continue;
 
         const sim = nameSimilarity(a.fullName, b.fullName);
         const noA = normalizeStudentNo(a.studentNo);
         const noB = normalizeStudentNo(b.studentNo);
-        const sameUniqueNo = Boolean(noA && noA === noB && noCounts.get(noA) === 2);
+        const sameUniqueNo = Boolean(
+          noA && noA === noB && (noCounts.get(noA) || 0) <= 3
+        );
 
-        if (sim >= 0.74 || sameUniqueNo) {
+        // Açık mükerrerler (%88+ isim benzerliği veya aynı No + %65+ isim): otomatik birleştirilecek, sorma!
+        if (sim >= 0.88 || (sameUniqueNo && sim >= 0.65)) {
+          autoMergeNeeded = true;
+          continue;
+        }
+
+        if (dismissedPairs[key]) continue;
+
+        // Yalnızca belirsiz / ciddi farklılık olan şüpheli durumları rehberlikçiye sor
+        if (sim >= 0.72 || (sameUniqueNo && noCounts.get(noA) === 2)) {
           const pct = Math.round(sim * 100);
           const reason =
-            sameUniqueNo && sim < 0.74
-              ? `Aynı Öğrenci No (${noA})`
-              : sameUniqueNo
-              ? `%${pct} benzer + Aynı No`
-              : `%${pct} benzer`;
+            sameUniqueNo && sim < 0.72
+              ? `Aynı Öğrenci No (${noA}) fakat İsimler Farklı`
+              : `%${pct} benzer (kontrol edin)`;
           pairs.push({
             key,
             a,
             b,
-            score: sameUniqueNo ? Math.max(pct, 95) : pct,
+            score: sameUniqueNo ? Math.max(pct, 85) : pct,
             reason,
           });
         }
       }
     }
-    return pairs.sort((x, y) => y.score - x.score);
+    return {
+      duplicatePairs: pairs.sort((x, y) => y.score - x.score),
+      hasAutoMergeable: autoMergeNeeded,
+    };
   }, [db, dismissedPairs]);
+
+  useEffect(() => {
+    if (!hasAutoMergeable || autoMergingRef.current) return;
+    autoMergingRef.current = true;
+    fetch("/api/students/auto-merge", { method: "POST" })
+      .then((r) => r.json())
+      .then(async (data) => {
+        if (data.mergedCount > 0) {
+          setAutoMergedNotice(
+            `${data.mergedCount} adet aynı/çok yakın öğrenci kaydı otomatik olarak tek kayıtta birleştirildi.`
+          );
+          await refresh();
+        }
+      })
+      .finally(() => {
+        autoMergingRef.current = false;
+      });
+  }, [hasAutoMergeable, refresh]);
 
   if (loading || !db) {
     return <div className="p-8 text-center text-slate-500">Yükleniyor...</div>;
@@ -223,15 +255,28 @@ export default function StudentsPage() {
         </form>
       </div>
 
-      {/* Potential Duplicate Students Banner */}
+      {autoMergedNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-xs font-medium flex items-center justify-between">
+          <span>{autoMergedNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAutoMergedNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 font-bold cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Potential Duplicate Students Banner (Only ambiguous low/mid-similarity pairs) */}
       {duplicatePairs.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2.5">
           <div className="font-bold text-amber-900 text-sm flex items-center gap-2">
             <GitMerge className="w-4 h-4" />
-            Olası Mükerrer (Ters/Yanlış Yazılmış) Öğrenci Kayıtları ({duplicatePairs.length})
+            Belirsiz / Ciddi Farklılık Olan Öğrenci Kayıtları ({duplicatePairs.length})
           </div>
           <p className="text-xs text-amber-800">
-            Hangi kaydın adının/numarasının kalmasını istiyorsanız o taraftaki birleştir butonuna tıklayın; diğer kaydın tüm deneme ve ödevleri aktarılır.
+            Yakın eşleşmeler otomatik birleştirilir; burada yalnızca isimleri ciddi ölçüde farklı olan şüpheli kayıtlar onayınıza sunulur.
           </p>
           <div className="space-y-2">
             {duplicatePairs.map(({ key, a, b, reason }) => {

@@ -52,6 +52,7 @@ export default function PdfUploadPage() {
     Record<string, { kind: "MATCH" | "NEW"; score: number }>
   >({});
   const [committing, setCommitting] = useState(false);
+  const [creatingStudents, setCreatingStudents] = useState(false);
   const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
   const [commitSuccess, setCommitSuccess] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<{
@@ -364,67 +365,72 @@ export default function PdfUploadPage() {
   };
 
   const handleCreateAndMatchStudent = async (row: ParsedStudentPreviewRow) => {
-    const localClasses = [...(db?.classes || [])];
-    const targetClassId = await resolveOrCreateClassId(
-      row.rawClassName,
-      localClasses
-    );
-    if (!targetClassId) return;
-
-    const res = await fetch("/api/students", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        studentNo: row.studentNo,
-        fullName: row.rawFullName,
-        classId: targetClassId,
-        targetNet: 70,
-      }),
-    });
-    if (res.ok) {
-      const created = await res.json();
-      await refresh();
-      handleStudentMatchChange(row.rowIndex, created.id);
+    if (creatingStudents) return;
+    setCreatingStudents(true);
+    try {
+      const res = await fetch("/api/students/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          curriculumType,
+          items: [
+            {
+              rowIndex: row.rowIndex,
+              studentNo: row.studentNo,
+              fullName: row.rawFullName,
+              rawClassName: row.rawClassName,
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { matches: Record<number, string> };
+        const matchedId = data.matches[row.rowIndex];
+        await refresh();
+        if (matchedId) {
+          handleStudentMatchChange(row.rowIndex, matchedId);
+        }
+      }
+    } finally {
+      setCreatingStudents(false);
     }
   };
 
   const handleCreateAllUnmatched = async () => {
+    if (creatingStudents) return;
     const unmatchedRows = previewRows.filter((r) => !r.matchedStudentId);
     if (unmatchedRows.length === 0) return;
 
-    const localClasses = [...(db?.classes || [])];
-    const newMatches: Record<number, string> = {};
-    for (const row of unmatchedRows) {
-      const targetClassId = await resolveOrCreateClassId(
-        row.rawClassName,
-        localClasses
-      );
-      if (!targetClassId) continue;
-
-      const res = await fetch("/api/students", {
+    setCreatingStudents(true);
+    try {
+      const res = await fetch("/api/students/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          studentNo: row.studentNo,
-          fullName: row.rawFullName,
-          classId: targetClassId,
-          targetNet: 70,
+          curriculumType,
+          items: unmatchedRows.map((r) => ({
+            rowIndex: r.rowIndex,
+            studentNo: r.studentNo,
+            fullName: r.rawFullName,
+            rawClassName: r.rawClassName,
+          })),
         }),
       });
       if (res.ok) {
-        const created = await res.json();
-        newMatches[row.rowIndex] = created.id;
+        const data = (await res.json()) as { matches: Record<number, string> };
+        const newMatches = data.matches || {};
+        await refresh();
+        setPreviewRows((prev) =>
+          prev.map((r) =>
+            newMatches[r.rowIndex]
+              ? { ...r, matchedStudentId: newMatches[r.rowIndex] }
+              : r
+          )
+        );
       }
+    } finally {
+      setCreatingStudents(false);
     }
-
-    await refresh();
-    setPreviewRows((prev) =>
-      prev.map((r) =>
-        newMatches[r.rowIndex]
-          ? { ...r, matchedStudentId: newMatches[r.rowIndex] }
-          : r
-      )
-    );
   };
 
   const handleTopicMapSelect = (
@@ -787,10 +793,13 @@ export default function PdfUploadPage() {
                 {unmatchedCount > 0 && (
                   <button
                     type="button"
+                    disabled={creatingStudents}
                     onClick={handleCreateAllUnmatched}
-                    className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
+                    className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
                   >
-                    + Eşleşmeyenlerin Tümünü Öğrenci Olarak Oluştur ({unmatchedCount})
+                    {creatingStudents
+                      ? "Öğrenciler Ekleniyor..."
+                      : `+ Eşleşmeyenlerin Tümünü Öğrenci Olarak Oluştur (${unmatchedCount})`}
                   </button>
                 )}
                 <button
@@ -868,10 +877,11 @@ export default function PdfUploadPage() {
                               {unmatched && (
                                 <button
                                   type="button"
+                                  disabled={creatingStudents}
                                   onClick={() => handleCreateAndMatchStudent(row)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-xs font-semibold cursor-pointer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 border border-indigo-200 text-xs font-semibold cursor-pointer"
                                 >
-                                  + Yeni Öğrenci Oluştur
+                                  {creatingStudents ? "Ekleniyor..." : "+ Yeni Öğrenci Oluştur"}
                                 </button>
                               )}
                             </div>
