@@ -8,6 +8,7 @@ import {
   FileUp,
   GitMerge,
   Sparkles,
+  Trash2,
   UploadCloud,
 } from "lucide-react";
 import { useAppData } from "@/context/AppDataContext";
@@ -48,6 +49,7 @@ export default function PdfUploadPage() {
     Record<string, { kind: "MATCH" | "NEW"; score: number }>
   >({});
   const [committing, setCommitting] = useState(false);
+  const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
   const [commitSuccess, setCommitSuccess] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<{
     checked: boolean;
@@ -880,6 +882,66 @@ export default function PdfUploadPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Uploaded Exams List */}
+      {db && db.exams.length > 0 && (
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Yüklenmiş Denemeler ({db.exams.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Yanlış veya hatalı yüklediğiniz bir denemeyi buradan sildiğinizde tüm öğrenci sonuçları ve analizleri otomatik güncellenir.
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+            {[...db.exams]
+              .sort((a, b) => b.examDate.localeCompare(a.examDate))
+              .map((ex) => (
+                <div
+                  key={ex.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 bg-white hover:bg-slate-50 text-sm"
+                >
+                  <div>
+                    <div className="font-semibold text-slate-900">{ex.title}</div>
+                    <div className="text-xs text-slate-500">
+                      {ex.examDate} • {db.curriculum[ex.curriculumType]?.label || ex.curriculumType} • {ex.participantCount} katılımcı
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingExamId === ex.id}
+                    onClick={async () => {
+                      if (
+                        !confirm(
+                          `"${ex.title}" (${ex.examDate}) denemesini ve bu denemeye ait tüm öğrenci sonuçlarını silmek istediğinize emin misiniz?`
+                        )
+                      ) {
+                        return;
+                      }
+                      setDeletingExamId(ex.id);
+                      try {
+                        const res = await fetch(`/api/exams/${ex.id}`, {
+                          method: "DELETE",
+                        });
+                        if (res.ok) {
+                          await refresh();
+                        }
+                      } finally {
+                        setDeletingExamId(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingExamId === ex.id ? "Siliniyor..." : "Denemeyi Sil"}
+                  </button>
+                </div>
+              ))}
           </div>
         </div>
       )}
