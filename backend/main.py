@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import gc
 import hmac
 import io
 import json
@@ -7,6 +8,7 @@ import os
 import re
 from typing import Any, Optional
 
+import fitz
 import httpx
 import pdfplumber
 from dotenv import load_dotenv
@@ -165,11 +167,12 @@ def verify_student_math(row: ParsedStudentRow, divisor: int) -> ParsedStudentRow
 
 
 def extract_pages_text(pdf_bytes: bytes) -> tuple[list[str], str]:
-    """Her sayfanın metnini ayrı liste olarak çıkarır; metin yoksa 'scanned' döner."""
+    """Her sayfanın metnini düşük RAM (PyMuPDF) ile çıkarır; metin yoksa 'scanned' döner."""
     pages_text: list[str] = []
-    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for page in pdf.pages:
-            pages_text.append(page.extract_text() or "")
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for page in doc:
+            pages_text.append(page.get_text("text") or "")
+    gc.collect()
 
     if sum(len(t.strip()) for t in pages_text) >= 60:
         return pages_text, "pdfplumber"
@@ -208,11 +211,10 @@ def parse_sonuc_belgesi_pdf(
     detected_title = ""
 
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for page in pdf.pages:
+        for page_idx, page in enumerate(pdf.pages):
             full_text = page.extract_text() or ""
-            if not re.search(r"sonu[cç]\s+belges[iİı]", full_text, re.IGNORECASE):
-                continue
-            if "DERSLERE" not in full_text.upper():
+            if not re.search(r"sonu[cç]\s+belges[iİı]", full_text, re.IGNORECASE) or "DERSLERE" not in full_text.upper():
+                page.flush_cache()
                 continue
 
             first_line = full_text.splitlines()[0] if full_text else ""
@@ -322,6 +324,9 @@ def parse_sonuc_belgesi_pdf(
                 topicDetails=topic_details,
             )
             students.append(verify_student_math(row, divisor))
+            page.flush_cache()
+            if page_idx % 10 == 9:
+                gc.collect()
 
     return students, detected_title
 
@@ -485,7 +490,7 @@ def parse_net_list_pages(
 AI_ENABLED = os.getenv("AI_ENABLED", "true").strip().lower() != "false"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 GEMINI_BATCH_PAGES = 2
-GEMINI_PARALLEL = 2
+GEMINI_PARALLEL = 1
 GEMINI_MAX_PAGES_PER_PDF = 80
 GEMINI_DAILY_MAX_PDFS = 5
 GEMINI_WEEKLY_MAX_PDFS = 15
@@ -556,15 +561,13 @@ def gemini_prompt(curriculum_type: str, divisor: int) -> str:
 
 
 def render_pages_png_b64(pdf_bytes: bytes, indices: list[int]) -> list[str]:
-    import pypdfium2 as pdfium
-
-    pdf_doc = pdfium.PdfDocument(pdf_bytes)
     out: list[str] = []
-    for i in indices:
-        pil_image = pdf_doc[i].render(scale=1.6).to_pil()
-        buf = io.BytesIO()
-        pil_image.save(buf, format="PNG")
-        out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        mat = fitz.Matrix(1.4, 1.4)
+        for i in indices:
+            pix = doc[i].get_pixmap(matrix=mat, alpha=False)
+            out.append(base64.b64encode(pix.tobytes("png")).decode("utf-8"))
+    gc.collect()
     return out
 
 
