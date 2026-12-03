@@ -173,6 +173,26 @@ def verify_student_math(row: ParsedStudentRow, divisor: int) -> ParsedStudentRow
     return row
 
 
+PDF_PAGE_CHUNK = 6
+
+
+def iter_pdf_pages(pdf_bytes: bytes, chunk: int = PDF_PAGE_CHUNK):
+    """pdfplumber sayfalarını küçük parçalar halinde açıp kapatarak verir.
+
+    pdfplumber bir belgeyi açık tuttuğu sürece sayfa başına RAM biriktirir (54 sayfada ~690 MB).
+    Her parçada belgeyi kapatıp yeniden açmak bellek kullanımını sabit tutar (~125 MB).
+    """
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        total = len(pdf.pages)
+    for start in range(0, total, chunk):
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            for i in range(start, min(start + chunk, total)):
+                page = pdf.pages[i]
+                yield i, page
+                page.flush_cache()
+        gc.collect()
+
+
 def extract_pages_text(pdf_bytes: bytes) -> tuple[list[str], str]:
     """Her sayfanın metnini düşük RAM (PyMuPDF) ile çıkarır; metin yoksa 'scanned' döner."""
     pages_text: list[str] = []
@@ -181,10 +201,8 @@ def extract_pages_text(pdf_bytes: bytes) -> tuple[list[str], str]:
             for page in doc:
                 pages_text.append(page.get_text("text") or "")
     else:
-        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages:
-                pages_text.append(page.extract_text() or "")
-                page.flush_cache()
+        for _idx, page in iter_pdf_pages(pdf_bytes):
+            pages_text.append(page.extract_text() or "")
     gc.collect()
 
     if sum(len(t.strip()) for t in pages_text) >= 60:
@@ -223,8 +241,8 @@ def parse_sonuc_belgesi_pdf(
     students: list[ParsedStudentRow] = []
     detected_title = ""
 
-    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for page_idx, page in enumerate(pdf.pages):
+    if pdf_bytes:
+        for page_idx, page in iter_pdf_pages(pdf_bytes):
             full_text = page.extract_text() or ""
             if not re.search(r"sonu[cç]\s+belges[iİı]", full_text, re.IGNORECASE) or "DERSLERE" not in full_text.upper():
                 page.flush_cache()
