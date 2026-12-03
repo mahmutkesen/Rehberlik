@@ -1,0 +1,23 @@
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env*
+!frontend/.env.example
+
+# Python
+backend/venv/
+backend/__pycache__/
+backend/*.pyc
+backend/ai_usage.json
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/data/db.json
+
+# OS
+.DS_Store
+Thumbs.db
