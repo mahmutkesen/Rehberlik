@@ -248,8 +248,8 @@ export default function PdfUploadPage() {
     } catch (err) {
       setParseError(
         err instanceof Error
-          ? `${err.message} (Python FastAPI servisinin 8000 portunda çalıştığından emin olun.)`
-          : "Bilinmeyen hata"
+          ? err.message
+          : "PDF analiz servisine bağlanılamadı."
       );
     } finally {
       setParsing(false);
