@@ -34,6 +34,7 @@ export default function PdfUploadPage() {
   );
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
+  const [parseStage, setParseStage] = useState<string>("");
   const [parseError, setParseError] = useState<string | null>(null);
   const [extractionMethod, setExtractionMethod] = useState<string | null>(null);
   const [rawTextPreview, setRawTextPreview] = useState<string>("");
@@ -153,10 +154,30 @@ export default function PdfUploadPage() {
     if (!file || !currentCurriculum) return;
 
     setParsing(true);
+    setParseStage("Sunucu hazırlanıyor...");
     setParseError(null);
     setCommitSuccess(null);
 
     try {
+      // 1. Kısa ömürlü imzalı yükleme tokenı al (Vercel 60 sn / 4.5 MB sınırına takılmadan doğrudan güvenli yükleme)
+      const tokRes = await fetch("/api/parser/token", { cache: "no-store" });
+      if (!tokRes.ok) {
+        throw new Error("Oturum doğrulanamadı. Lütfen sayfayı yenileyip tekrar giriş yapın.");
+      }
+      const { parserUrl, token } = (await tokRes.json()) as {
+        parserUrl: string;
+        token: string;
+      };
+
+      // 2. Render uyku modundaysa önce uyandır (zaman aşımına uğramaması için)
+      try {
+        await fetch(`${parserUrl}/health`, { cache: "no-store" });
+      } catch {
+        // İlk uyanma denemesi gecikirse bir kez daha dene
+        await fetch(`${parserUrl}/health`, { cache: "no-store" });
+      }
+
+      setParseStage("PDF analiz ediliyor...");
       const formData = new FormData();
       formData.append("file", file);
       formData.append("curriculumType", curriculumType);
@@ -166,13 +187,26 @@ export default function PdfUploadPage() {
       );
       formData.append("examTitle", examTitle);
 
-      const res = await fetch(`${PARSER_URL}/parse-pdf`, {
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["X-Parser-Token"] = token;
+      }
+
+      const res = await fetch(`${parserUrl}/api/parse-pdf`, {
         method: "POST",
+        headers,
         body: formData,
       });
 
       if (!res.ok) {
-        throw new Error(`PDF ayrıştırma hatası (${res.status})`);
+        let detail = "";
+        try {
+          const errJson = await res.json();
+          detail = errJson.detail ? `: ${errJson.detail}` : "";
+        } catch {
+          // ignore
+        }
+        throw new Error(`PDF ayrıştırma hatası (${res.status})${detail}`);
       }
 
       const data = await res.json();
@@ -253,6 +287,7 @@ export default function PdfUploadPage() {
       );
     } finally {
       setParsing(false);
+      setParseStage("");
     }
   };
 
@@ -592,7 +627,7 @@ export default function PdfUploadPage() {
             className="px-5 py-3 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <FileUp className="w-4 h-4" />
-            {parsing ? "Ayrıştırılıyor..." : "PDF'i Analiz Et"}
+            {parsing ? parseStage || "Ayrıştırılıyor..." : "PDF'i Analiz Et"}
           </button>
         </div>
 

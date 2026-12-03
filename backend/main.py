@@ -1,11 +1,13 @@
 import asyncio
 import base64
 import gc
+import hashlib
 import hmac
 import io
 import json
 import os
 import re
+import time
 from typing import Any, Optional
 
 import httpx
@@ -41,17 +43,38 @@ if _extra_origin:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
+    allow_origin_regex=r"^https://[a-z0-9-]+\.vercel\.app$",
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Secret"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-API-Secret", "X-Parser-Token"],
 )
 
 
-def verify_backend_secret(x_api_secret: Optional[str] = Header(default=None)):
-    """Canlı ortamda yalnızca Next.js sunucu proxy'sinin backend'e erişmesine izin verir."""
+def verify_backend_secret(
+    x_api_secret: Optional[str] = Header(default=None),
+    x_parser_token: Optional[str] = Header(default=None),
+):
+    """Yalnızca Next.js sunucusunun veya kısa ömürlü imzalı admin token'ının erişmesine izin verir."""
     expected = os.getenv("BACKEND_API_SECRET", "").strip()
-    if expected and not (x_api_secret and hmac.compare_digest(x_api_secret, expected)):
-        raise HTTPException(status_code=401, detail="Yetkisiz backend isteği.")
+    if not expected:
+        return
+    if x_api_secret and hmac.compare_digest(x_api_secret, expected):
+        return
+    if x_parser_token and "." in x_parser_token:
+        exp_str, sig = x_parser_token.split(".", 1)
+        try:
+            exp_ms = int(exp_str)
+        except ValueError:
+            exp_ms = 0
+        if exp_ms > int(time.time() * 1000):
+            expected_sig = hmac.new(
+                expected.encode("utf-8"),
+                f"upload.{exp_str}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            if hmac.compare_digest(sig, expected_sig):
+                return
+    raise HTTPException(status_code=401, detail="Yetkisiz backend isteği.")
 
 
 # ----------------------------------------------------------------------------
@@ -653,12 +676,14 @@ async def parse_with_gemini(
     quota_err = check_and_record_ai_quota(total_pages)
     if quota_err:
         return [], quota_err
+    batch_size = GEMINI_BATCH_PAGES if scanned else 6
+    parallel_limit = GEMINI_PARALLEL if scanned else 4
     batches = [
-        list(range(i, min(i + GEMINI_BATCH_PAGES, total_pages)))
-        for i in range(0, total_pages, GEMINI_BATCH_PAGES)
+        list(range(i, min(i + batch_size, total_pages)))
+        for i in range(0, total_pages, batch_size)
     ]
     prompt = gemini_prompt(curriculum_type, divisor)
-    sem = asyncio.Semaphore(GEMINI_PARALLEL)
+    sem = asyncio.Semaphore(parallel_limit)
     errors: list[str] = []
 
     async with httpx.AsyncClient(timeout=180.0) as client:
@@ -783,10 +808,11 @@ async def parse_pdf(
     parser_note = ""
 
     if method == "pdfplumber":
-        # Bilinen biçimleri sırayla dene; en çok konu bilgisi veren (bireysel karne) önce.
-        students, detected_title = parse_sonuc_belgesi_pdf(pdf_bytes, wrongPenaltyDivisor)
-        if students:
-            method = "pdfplumber:sonuc-belgesi"
+        # Bilinen biçimleri sırayla dene; DERSLERE başlığı yoksa ağır iki sütunlu pdfplumber taramasını atla!
+        if any("DERSLERE" in p.upper() for p in pages_text[:5]):
+            students, detected_title = parse_sonuc_belgesi_pdf(pdf_bytes, wrongPenaltyDivisor)
+            if students:
+                method = "pdfplumber:sonuc-belgesi"
         if not students:
             students, detected_title = parse_fenomen_pages(pages_text, wrongPenaltyDivisor)
             if students:
