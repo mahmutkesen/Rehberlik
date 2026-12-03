@@ -2,9 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { createInitialSeed } from "@/data/initialSeed";
 import { readDb, recalculateStudent, writeDb } from "@/lib/serverStore";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const db = await readDb();
-  return NextResponse.json(db);
+  return NextResponse.json(db, {
+    headers: { "Cache-Control": "no-store, max-age=0" },
+  });
 }
 
 export async function PATCH(req: NextRequest) {

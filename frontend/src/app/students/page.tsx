@@ -7,7 +7,7 @@ import { useAppData } from "@/context/AppDataContext";
 import { nameSimilarity, normalizeStudentNo } from "@/lib/studentMatcher";
 
 export default function StudentsPage() {
-  const { db, loading, refresh } = useAppData();
+  const { db, loading, refresh, setDb } = useAppData();
   const [search, setSearch] = useState("");
   const [gradeFilter, setGradeFilter] = useState<string>("ALL");
   const [classFilter, setClassFilter] = useState("ALL");
@@ -22,6 +22,21 @@ export default function StudentsPage() {
   const [dismissedPairs, setDismissedPairs] = useState<Record<string, boolean>>({});
   const [autoMergedNotice, setAutoMergedNotice] = useState<string | null>(null);
   const autoMergingRef = useRef(false);
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingMutationsRef = useRef(0);
+
+  const enqueueMutation = (fn: () => Promise<void>) => {
+    pendingMutationsRef.current += 1;
+    mutationQueueRef.current = mutationQueueRef.current
+      .then(fn)
+      .catch(() => {})
+      .finally(async () => {
+        pendingMutationsRef.current -= 1;
+        if (pendingMutationsRef.current === 0) {
+          await refresh();
+        }
+      });
+  };
 
   const examCountByStudent = useMemo(() => {
     const counts = new Map<string, number>();
@@ -158,20 +173,43 @@ export default function StudentsPage() {
     ) {
       return;
     }
-    await fetch(`/api/students/${id}`, { method: "DELETE" });
-    await refresh();
+    // Arayüzden anında kaldır (0 ms tepki) ve Firestore'a sıralı işle
+    setDb((prev) =>
+      prev
+        ? {
+            ...prev,
+            students: prev.students.filter((s) => s.id !== id),
+            examResults: prev.examResults.filter((r) => r.studentId !== id),
+          }
+        : prev
+    );
+    enqueueMutation(async () => {
+      await fetch(`/api/students/${id}`, { method: "DELETE" });
+    });
   };
 
-  const handleMergeStudents = async (primaryId: string, secondaryId: string) => {
-    await fetch("/api/students/merge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        primaryStudentId: primaryId,
-        secondaryStudentId: secondaryId,
-      }),
+  const handleMergeStudents = (primaryId: string, secondaryId: string) => {
+    // Arayüzde ikincil kaydı anında kaldır (0 ms tepki) ve arka arkaya tıklamalarda sırayla işle
+    setDb((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        students: prev.students.filter((s) => s.id !== secondaryId),
+        examResults: prev.examResults.map((r) =>
+          r.studentId === secondaryId ? { ...r, studentId: primaryId } : r
+        ),
+      };
     });
-    await refresh();
+    enqueueMutation(async () => {
+      await fetch("/api/students/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          primaryStudentId: primaryId,
+          secondaryStudentId: secondaryId,
+        }),
+      });
+    });
   };
 
   const handleCreateSection = async (e: React.FormEvent) => {
@@ -202,13 +240,27 @@ export default function StudentsPage() {
     }
   };
 
-  const handleStudentClassChange = async (stuId: string, nextClassId: string) => {
-    await fetch(`/api/students/${stuId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ classId: nextClassId }),
+  const handleStudentClassChange = (stuId: string, nextClassId: string) => {
+    setDb((prev) => {
+      if (!prev) return prev;
+      const cls = prev.classes.find((c) => c.id === nextClassId);
+      if (!cls) return prev;
+      return {
+        ...prev,
+        students: prev.students.map((s) =>
+          s.id === stuId
+            ? { ...s, classId: cls.id, className: cls.name, curriculumType: cls.curriculumType }
+            : s
+        ),
+      };
     });
-    await refresh();
+    enqueueMutation(async () => {
+      await fetch(`/api/students/${stuId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ classId: nextClassId }),
+      });
+    });
   };
 
   return (
