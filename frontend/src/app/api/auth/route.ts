@@ -38,7 +38,14 @@ export async function POST(req: NextRequest) {
   };
 
   const expectedUser = process.env.ADMIN_USERNAME || "admin";
-  const expectedPass = process.env.ADMIN_PASSWORD || "mahmutayse";
+  const expectedPass = process.env.ADMIN_PASSWORD || "";
+
+  if (!expectedPass) {
+    return NextResponse.json(
+      { authenticated: false, error: "Sunucu şifre ayarı (ADMIN_PASSWORD) tanımlı değil." },
+      { status: 500 }
+    );
+  }
 
   if (
     username &&
